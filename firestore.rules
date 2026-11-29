@@ -1,0 +1,245 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================
+    // HELPER FUNCTIONS (Trusted Server-Side Validation)
+    // =========================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasUserProfile() {
+      return isSignedIn() && exists(userDocPath(request.auth.uid));
+    }
+
+    function userData() {
+      return get(userDocPath(request.auth.uid)).data;
+    }
+
+    function belongsToMadrasa(madrasaId) {
+      return hasUserProfile() && userData().madrasaId == madrasaId;
+    }
+
+    function userRole() {
+      return userData().role;
+    }
+
+    function isAdmin(madrasaId) {
+      return belongsToMadrasa(madrasaId) && userRole() == 'Admin';
+    }
+
+    function canWriteRecords(madrasaId) {
+      return belongsToMadrasa(madrasaId) && (userRole() == 'Admin' || userRole() == 'Staff');
+    }
+
+    function isValidNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isPositiveNumber(val) {
+      return (val is int || val is float) && val > 0;
+    }
+
+    function isNonNegativeNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    // =========================================================
+    // USERS COLLECTION (/users/{uid})
+    // =========================================================
+    match /users/{uid} {
+      // Users can read their own profile; Admins can read profiles in their own madrasa
+      allow read: if isSignedIn() && (
+        request.auth.uid == uid ||
+        (hasUserProfile() && userRole() == 'Admin' && resource.data.madrasaId == userData().madrasaId)
+      );
+
+      // Self-registration: user may create their own profile once with strict field validation
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && !exists(userDocPath(uid))
+        && request.resource.data.keys().hasOnly([
+          'id', 'madrasaId', 'email', 'name', 'role', 'language', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.id == uid
+        && isValidNonEmptyString(request.resource.data.madrasaId, 128)
+        && request.resource.data.email == request.auth.token.email
+        && isValidNonEmptyString(request.resource.data.name, 120)
+        && request.resource.data.role in ['Admin', 'Staff', 'Viewer']
+        && isOptionalString(request.resource.data, 'language', 10);
+
+      // Users may update only their own display name, language, and updatedAt.
+      // Privilege escalation (role) and tenant switching (madrasaId) are strictly blocked.
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.madrasaId == resource.data.madrasaId
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.email == resource.data.email
+        && isValidNonEmptyString(request.resource.data.name, 120)
+        && isOptionalString(request.resource.data, 'language', 10);
+
+      // Users may delete their own profile (for Apple/Google Play account deletion compliance)
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // =========================================================
+    // MADRASAS COLLECTION (/madrasas/{madrasaId})
+    // =========================================================
+    match /madrasas/{madrasaId} {
+      allow read: if belongsToMadrasa(madrasaId);
+
+      allow create: if isAdmin(madrasaId)
+        && request.resource.data.id == madrasaId
+        && isValidNonEmptyString(request.resource.data.name, 160)
+        && isValidNonEmptyString(request.resource.data.currency, 16)
+        && isOptionalString(request.resource.data, 'address', 300)
+        && isOptionalString(request.resource.data, 'phone', 40);
+
+      allow update: if isAdmin(madrasaId)
+        && request.resource.data.id == madrasaId
+        && isValidNonEmptyString(request.resource.data.name, 160)
+        && isValidNonEmptyString(request.resource.data.currency, 16);
+
+      // Never allow hard-deleting a madrasa root document from client
+      allow delete: if false;
+
+      // -------------------------------------------------------
+      // STUDENTS (/madrasas/{madrasaId}/students/{studentId})
+      // -------------------------------------------------------
+      match /students/{studentId} {
+        allow read: if belongsToMadrasa(madrasaId);
+
+        allow create, update: if canWriteRecords(madrasaId)
+          && request.resource.data.id == studentId
+          && request.resource.data.madrasaId == madrasaId
+          && isValidNonEmptyString(request.resource.data.fullName, 160)
+          && request.resource.data.status in ['ACTIVE', 'ARCHIVED']
+          && isValidNonEmptyString(request.resource.data.admissionDate, 32)
+          && isOptionalString(request.resource.data, 'guardianName', 160)
+          && isOptionalString(request.resource.data, 'phone', 40)
+          && isOptionalString(request.resource.data, 'program', 80)
+          && isOptionalString(request.resource.data, 'address', 300)
+          && isOptionalString(request.resource.data, 'notes', 1000);
+
+        // Soft-delete via deletedAt field only
+        allow delete: if false;
+      }
+
+      // -------------------------------------------------------
+      // TEACHERS (/madrasas/{madrasaId}/teachers/{teacherId})
+      // -------------------------------------------------------
+      match /teachers/{teacherId} {
+        allow read: if belongsToMadrasa(madrasaId);
+
+        allow create, update: if canWriteRecords(madrasaId)
+          && request.resource.data.id == teacherId
+          && request.resource.data.madrasaId == madrasaId
+          && isValidNonEmptyString(request.resource.data.name, 160)
+          && request.resource.data.status in ['ACTIVE', 'INACTIVE']
+          && (!('salary' in request.resource.data) || request.resource.data.salary == null || isNonNegativeNumber(request.resource.data.salary))
+          && isOptionalString(request.resource.data, 'phone', 40)
+          && isOptionalString(request.resource.data, 'role', 80)
+          && isOptionalString(request.resource.data, 'subject', 120)
+          && isOptionalString(request.resource.data, 'notes', 1000);
+
+        // Soft-delete via deletedAt field only
+        allow delete: if false;
+      }
+
+      // -------------------------------------------------------
+      // SPONSORS (/madrasas/{madrasaId}/sponsors/{sponsorId})
+      // -------------------------------------------------------
+      match /sponsors/{sponsorId} {
+        allow read: if belongsToMadrasa(madrasaId);
+
+        allow create, update: if canWriteRecords(madrasaId)
+          && request.resource.data.id == sponsorId
+          && request.resource.data.madrasaId == madrasaId
+          && isValidNonEmptyString(request.resource.data.name, 160)
+          && isNonNegativeNumber(request.resource.data.monthlyCommitment)
+          && request.resource.data.status in ['ACTIVE', 'INACTIVE']
+          && isValidNonEmptyString(request.resource.data.startDate, 32)
+          && isOptionalString(request.resource.data, 'phone', 40)
+          && isOptionalString(request.resource.data, 'notes', 1000);
+
+        // Soft-delete via deletedAt field only
+        allow delete: if false;
+      }
+
+      // -------------------------------------------------------
+      // INCOME (/madrasas/{madrasaId}/income/{incomeId})
+      // IMMUTABLE FINANCIAL LEDGER — append-only, corrections via reversal
+      // -------------------------------------------------------
+      match /income/{incomeId} {
+        allow read: if belongsToMadrasa(madrasaId);
+
+        allow create: if canWriteRecords(madrasaId)
+          && request.resource.data.id == incomeId
+          && request.resource.data.madrasaId == madrasaId
+          && isPositiveNumber(request.resource.data.amount)
+          && isValidNonEmptyString(request.resource.data.category, 100)
+          && isValidNonEmptyString(request.resource.data.date, 32)
+          && isValidNonEmptyString(request.resource.data.createdBy, 128)
+          && isOptionalString(request.resource.data, 'receivedFrom', 160)
+          && isOptionalString(request.resource.data, 'paymentMethod', 40)
+          && isOptionalString(request.resource.data, 'note', 1000);
+
+        allow update, delete: if false;
+      }
+
+      // -------------------------------------------------------
+      // EXPENSES (/madrasas/{madrasaId}/expenses/{expenseId})
+      // IMMUTABLE FINANCIAL LEDGER — append-only, corrections via reversal
+      // -------------------------------------------------------
+      match /expenses/{expenseId} {
+        allow read: if belongsToMadrasa(madrasaId);
+
+        allow create: if canWriteRecords(madrasaId)
+          && request.resource.data.id == expenseId
+          && request.resource.data.madrasaId == madrasaId
+          && isPositiveNumber(request.resource.data.amount)
+          && isValidNonEmptyString(request.resource.data.category, 100)
+          && isValidNonEmptyString(request.resource.data.date, 32)
+          && isValidNonEmptyString(request.resource.data.createdBy, 128)
+          && isOptionalString(request.resource.data, 'paidTo', 160)
+          && isOptionalString(request.resource.data, 'paymentMethod', 40)
+          && isOptionalString(request.resource.data, 'note', 1000);
+
+        allow update, delete: if false;
+      }
+
+      // -------------------------------------------------------
+      // AUDIT EVENTS (/madrasas/{madrasaId}/audit_events/{eventId})
+      // IMMUTABLE AUDIT TRAIL
+      // -------------------------------------------------------
+      match /audit_events/{eventId} {
+        allow read: if isAdmin(madrasaId);
+
+        allow create: if canWriteRecords(madrasaId)
+          && request.resource.data.id == eventId
+          && request.resource.data.madrasaId == madrasaId
+          && isValidNonEmptyString(request.resource.data.actorId, 128)
+          && isValidNonEmptyString(request.resource.data.action, 80);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

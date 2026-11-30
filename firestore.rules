@@ -221,6 +221,22 @@ service cloud.firestore {
       }
 
       // -------------------------------------------------------
+      // STUDENT ATTENDANCE (/madrasas/{madrasaId}/student_attendance/{docId})
+      // -------------------------------------------------------
+      match /student_attendance/{attendanceId} {
+        allow read: if belongsToMadrasa(madrasaId);
+
+        allow create, update: if canWriteRecords(madrasaId)
+          && request.resource.data.id == attendanceId
+          && request.resource.data.madrasaId == madrasaId
+          && isValidNonEmptyString(request.resource.data.studentId, 128)
+          && isValidNonEmptyString(request.resource.data.date, 32)
+          && request.resource.data.status in ['PRESENT', 'ABSENT', 'LEAVE'];
+
+        allow delete: if false;
+      }
+
+      // -------------------------------------------------------
       // AUDIT EVENTS (/madrasas/{madrasaId}/audit_events/{eventId})
       // IMMUTABLE AUDIT TRAIL
       // -------------------------------------------------------

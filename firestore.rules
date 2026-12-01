@@ -78,9 +78,15 @@ service cloud.firestore {
 
     // =========================================================
     // GLOBAL APP CONTROLLER (/app_config/{docId})
+    // Public read of non-sensitive app flags (maintenanceMode, allowNewSignups, announcements)
     // =========================================================
+    function signupsAllowed() {
+      return !exists(/databases/$(database)/documents/app_config/global)
+        || get(/databases/$(database)/documents/app_config/global).data.allowNewSignups != false;
+    }
+
     match /app_config/{docId} {
-      allow read: if isSignedIn();
+      allow read: if docId == 'global' || isSignedIn();
       allow write: if isSuperAdmin();
     }
 
@@ -104,8 +110,9 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && request.auth.uid == uid
         && !exists(userDocPath(uid))
+        && signupsAllowed()
         && request.resource.data.keys().hasOnly([
-          'id', 'madrasaId', 'email', 'name', 'role', 'language', 'status', 'createdAt', 'updatedAt'
+          'id', 'madrasaId', 'email', 'name', 'role', 'language', 'status', 'lastLocation', 'createdAt', 'updatedAt'
         ])
         && request.resource.data.id == uid
         && isValidNonEmptyString(request.resource.data.madrasaId, 128)
@@ -115,7 +122,7 @@ service cloud.firestore {
         && (!('status' in request.resource.data) || request.resource.data.status == 'ACTIVE')
         && isOptionalString(request.resource.data, 'language', 10);
 
-      // Super Admin can ban/suspend/activate or update roles; normal users can only update name/language
+      // Super Admin can ban/suspend/activate or update roles; normal users can only update name/language/lastLocation
       allow update: if isSuperAdmin() || (
         isSignedIn()
         && request.auth.uid == uid
@@ -152,6 +159,9 @@ service cloud.firestore {
         && request.resource.data.id == madrasaId
         && isValidNonEmptyString(request.resource.data.name, 160)
         && isValidNonEmptyString(request.resource.data.currency, 16)
+      ) || (
+        belongsToMadrasa(madrasaId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLocation', 'updatedAt'])
       );
 
       allow delete: if false;

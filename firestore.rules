@@ -245,6 +245,7 @@ service cloud.firestore {
           && request.resource.data.madrasaId == madrasaId
           && isValidNonEmptyString(request.resource.data.studentId, 128)
           && isValidNonEmptyString(request.resource.data.date, 32)
+          && (!('session' in request.resource.data) || request.resource.data.session in ['MORNING', 'DAY', 'NIGHT'])
           && request.resource.data.status in ['PRESENT', 'ABSENT', 'LEAVE']
         );
         allow delete: if false;

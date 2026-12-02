@@ -261,6 +261,34 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      match /qarza/{qarzaId} {
+        allow read: if isSuperAdmin() || belongsToMadrasa(madrasaId);
+        allow create, update: if isSuperAdmin() || (
+          canWriteRecords(madrasaId)
+          && request.resource.data.id == qarzaId
+          && request.resource.data.madrasaId == madrasaId
+          && isValidNonEmptyString(request.resource.data.lenderName, 160)
+          && isPositiveNumber(request.resource.data.amount)
+          && isNonNegativeNumber(request.resource.data.paidAmount)
+          && isValidNonEmptyString(request.resource.data.purpose, 160)
+          && request.resource.data.status in ['OPEN', 'PARTIAL', 'SETTLED']
+        );
+        allow delete: if false;
+      }
+
+      match /qarza_repayments/{repaymentId} {
+        allow read: if isSuperAdmin() || belongsToMadrasa(madrasaId);
+        allow create: if isSuperAdmin() || (
+          canWriteRecords(madrasaId)
+          && request.resource.data.id == repaymentId
+          && request.resource.data.madrasaId == madrasaId
+          && isValidNonEmptyString(request.resource.data.qarzaId, 128)
+          && isPositiveNumber(request.resource.data.amount)
+          && isValidNonEmptyString(request.resource.data.date, 32)
+        );
+        allow update, delete: if false;
+      }
+
       match /audit_events/{eventId} {
         allow read: if isSuperAdmin() || isAdmin(madrasaId);
         allow create: if isSuperAdmin() || (

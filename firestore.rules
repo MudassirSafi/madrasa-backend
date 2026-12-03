@@ -229,7 +229,18 @@ service cloud.firestore {
           && isOptionalString(request.resource.data, 'receivedFrom', 160)
           && isOptionalString(request.resource.data, 'paymentMethod', 40)
           && isOptionalString(request.resource.data, 'note', 1000);
-        allow update, delete: if false;
+        allow update: if isSuperAdmin() || (
+          canWriteRecords(madrasaId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.madrasaId == resource.data.madrasaId
+          && isPositiveNumber(request.resource.data.amount)
+          && isValidNonEmptyString(request.resource.data.category, 100)
+          && isValidNonEmptyString(request.resource.data.date, 32)
+          && isOptionalString(request.resource.data, 'receivedFrom', 160)
+          && isOptionalString(request.resource.data, 'paymentMethod', 40)
+          && isOptionalString(request.resource.data, 'note', 1000)
+        );
+        allow delete: if false;
       }
 
       match /expenses/{expenseId} {
@@ -244,7 +255,18 @@ service cloud.firestore {
           && isOptionalString(request.resource.data, 'paidTo', 160)
           && isOptionalString(request.resource.data, 'paymentMethod', 40)
           && isOptionalString(request.resource.data, 'note', 1000);
-        allow update, delete: if false;
+        allow update: if isSuperAdmin() || (
+          canWriteRecords(madrasaId)
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.madrasaId == resource.data.madrasaId
+          && isPositiveNumber(request.resource.data.amount)
+          && isValidNonEmptyString(request.resource.data.category, 100)
+          && isValidNonEmptyString(request.resource.data.date, 32)
+          && isOptionalString(request.resource.data, 'paidTo', 160)
+          && isOptionalString(request.resource.data, 'paymentMethod', 40)
+          && isOptionalString(request.resource.data, 'note', 1000)
+        );
+        allow delete: if false;
       }
 
       match /student_attendance/{attendanceId} {

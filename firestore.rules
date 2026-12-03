@@ -283,6 +283,34 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      match /teacher_attendance/{attendanceId} {
+        allow read: if isSuperAdmin() || belongsToMadrasa(madrasaId);
+        allow create, update: if isSuperAdmin() || (
+          canWriteRecords(madrasaId)
+          && request.resource.data.id == attendanceId
+          && request.resource.data.madrasaId == madrasaId
+          && isValidNonEmptyString(request.resource.data.teacherId, 128)
+          && isValidNonEmptyString(request.resource.data.date, 32)
+          && request.resource.data.status in ['PRESENT', 'ABSENT', 'LEAVE']
+        );
+        allow delete: if false;
+      }
+
+      match /student_fees/{feeId} {
+        allow read: if isSuperAdmin() || belongsToMadrasa(madrasaId);
+        allow create, update: if isSuperAdmin() || (
+          canWriteRecords(madrasaId)
+          && request.resource.data.id == feeId
+          && request.resource.data.madrasaId == madrasaId
+          && isValidNonEmptyString(request.resource.data.studentId, 128)
+          && isPositiveNumber(request.resource.data.amount)
+          && request.resource.data.month is int
+          && request.resource.data.month >= 1
+          && request.resource.data.month <= 12
+        );
+        allow delete: if false;
+      }
+
       match /qarza/{qarzaId} {
         allow read: if isSuperAdmin() || belongsToMadrasa(madrasaId);
         allow create, update: if isSuperAdmin() || (
